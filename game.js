@@ -1,0 +1,63 @@
+(()=>{'use strict';
+const $=id=>document.getElementById(id),c=$('field'),ctx=c.getContext('2d');
+const levels=[{name:'بداية الصيد',goal:3,time:45,speed:82,count:2},{name:'صقّار محترف',goal:5,time:45,speed:112,count:3},{name:'شيخ الصقّارين',goal:7,time:55,speed:150,count:4}];
+const assets={}; for(const k of ['falcon','houbara','desert']){assets[k]=new Image();assets[k].src='assets/'+k+'.webp'}
+let W=800,H=500,D=1,last=0,mode='menu',level=0,score=0,caught=0,time=45,energy=100,boost=0,combo=0,comboTime=0,noticeTime=0,birds=[],particles=[],dust=[],falcon=null,aim=null,keys={},direction=1,sound=true,audio=null,wind=null,windGain=null,action=null,pausedFrom='playing',best=0;
+try{best=Number(localStorage.getItem('ali-falcon-best-v2'))||0}catch{}
+$('best').textContent=$('introBest').textContent=best;
+const rand=(a,b)=>a+Math.random()*(b-a),clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const size=()=>Math.max(66,Math.min(124,W*.19,H*.26));
+const home=()=>({x:Math.max(52,W*.82),y:H*.76});
+const skyTop=()=>Math.min(H*.22,Math.max(62,H*.17));
+const skyBottom=()=>Math.max(skyTop()+50,H*.69);
+function resize(){const oldW=W,oldH=H,r=c.getBoundingClientRect();W=Math.max(1,r.width);H=Math.max(1,r.height);D=Math.min(2,devicePixelRatio||1);c.width=Math.round(W*D);c.height=Math.round(H*D);ctx.setTransform(D,0,0,D,0,0);if(falcon){falcon.x*=W/oldW;falcon.y*=H/oldH}for(const b of birds){b.x*=W/oldW;b.y*=H/oldH;b.base*=H/oldH}if(aim){aim.x*=W/oldW;aim.y*=H/oldH}dust=Array.from({length:24},()=>({x:rand(0,W),y:rand(H*.72,H),s:rand(1,3),speed:rand(16,48)}))}
+new ResizeObserver(resize).observe(c);resize();
+function initAudio(){if(!sound)return;try{if(!audio){audio=new (window.AudioContext||window.webkitAudioContext)();const buf=audio.createBuffer(1,audio.sampleRate*2,audio.sampleRate);let z=0;const d=buf.getChannelData(0);for(let i=0;i<d.length;i++){z=(z+.02*(Math.random()*2-1))/.98;z=clamp(z,-1,1);d[i]=z*.25}wind=audio.createBufferSource();wind.buffer=buf;wind.loop=true;const filter=audio.createBiquadFilter();filter.type='lowpass';filter.frequency.value=450;windGain=audio.createGain();windGain.gain.value=0;wind.connect(filter).connect(windGain).connect(audio.destination);wind.start()}audio.resume().catch(()=>{});windVolume()}catch{}}
+function windVolume(){if(windGain&&audio)windGain.gain.setTargetAtTime(sound&&mode==='playing'?.13:0,audio.currentTime,.2)}
+function tone(kind){if(!audio||!sound)return;const n=audio.currentTime;const seq=kind==='hit'?[520,780,1040]:kind==='level'?[440,660,880,1100]:kind==='boost'?[320,170]:[260,380];seq.forEach((freq,i)=>{const o=audio.createOscillator(),g=audio.createGain();o.type=kind==='boost'?'triangle':'sine';o.frequency.setValueAtTime(freq,n+i*.08);g.gain.setValueAtTime(0,n+i*.08);g.gain.linearRampToValueAtTime(.11,n+i*.08+.018);g.gain.exponentialRampToValueAtTime(.001,n+i*.08+.16);o.connect(g).connect(audio.destination);o.start(n+i*.08);o.stop(n+i*.08+.17)})}
+function setMode(m){mode=m;windVolume();$('pause').textContent=m==='paused'?'▶ استئناف':'⏸ إيقاف مؤقت';$('boost').disabled=m!=='playing';}
+function stats(){let l=levels[level];$('score').textContent=score;$('level').textContent=(level+1)+' / 3';$('time').textContent=Math.ceil(time);$('goal').textContent=caught+' / '+l.goal;$('rank').textContent='المستوى '+(level+1)+' • '+l.name;$('progress').style.width=Math.min(100,caught/l.goal*100)+'%';$('energy').style.width=energy+'%';$('boost').disabled=mode!=='playing'||energy<30||boost>0;$('pilotStatus').textContent=boost>0?'انقضاض سريع!':energy<30?'استعادة الطاقة':falcon?'الصقر في الجو':'الصقر جاهز';$('time').style.color=time<10?'#ff9c80':''}
+function record(){if(score>best){best=score;try{localStorage.setItem('ali-falcon-best-v2',best)}catch{};$('best').textContent=$('introBest').textContent=best}}
+function spawnBird(initial=false){let l=levels[level];let dir=Math.random()<.5?1:-1;let x=initial?rand(W*.12,W*.72):dir>0?-size():W+size();let y=rand(skyTop(),skyBottom());birds.push({x,y,base:y,dir,phase:rand(0,Math.PI*2),speed:l.speed*rand(.84,1.18),wiggle:rand(9,23),panic:0,age:0})}
+function setup(i){level=i;caught=0;time=levels[i].time;energy=100;boost=0;combo=0;comboTime=0;falcon=null;aim=null;birds=[];particles=[];keys={};for(let j=0;j<levels[i].count;j++)spawnBird(true);$('overlay').classList.add('hidden');setMode('playing');notify('لاحق الحباري!');stats()}
+function start(){initAudio();score=0;setup(0)}
+function notify(text){$('notice').textContent=text;noticeTime=1.55}
+function launch(p){if(!falcon){const h=home();falcon={...h,vx:0,vy:0,angle:Math.PI,phase:0};tone('launch')}aim={x:clamp(p.x,0,W),y:clamp(p.y,0,H)}}
+function dive(){if(mode!=='playing'||energy<30||boost>0)return;initAudio();if(!falcon){if(!birds.length)return;const h=home(),target=birds.reduce((a,b)=>dist(a,h)<dist(b,h)?a:b);launch(target)}boost=.75;energy-=30;tone('boost');notify('انقضاض!');stats()}
+function dialog(title,text,label,cb){$('intro').classList.add('hidden');$('dialog').classList.remove('hidden');$('overlay').classList.remove('hidden');$('dialogTitle').textContent=title;$('dialogText').textContent=text;$('dialogAction').textContent=label;action=cb;$('dialogBack').classList.remove('hidden')}
+function menu(){setMode('menu');$('overlay').classList.remove('hidden');$('intro').classList.remove('hidden');$('dialog').classList.add('hidden');falcon=null;birds=[];aim=null;keys={};stats()}
+function finish(win){record();setMode('end');tone(win?'level':'launch');dialog(win?'أحسنت يا علي!':'انتهى الوقت',win?'أصبحت شيخ الصقّارين!\nنتيجتك: '+score+' نقطة • أفضل رقم: '+best:'النتيجة: '+score+' نقطة\nحاول مرة أخرى وأتقن توقيت الانقضاض.','العب من جديد',start)}
+function advance(){record();if(level===levels.length-1){finish(true);return}setMode('between');tone('level');dialog('أحسنت يا علي!',levels[level].name+' • اكتمل التحدي\nالنقاط: '+score+'\nاستعد للمستوى الأسرع.','المستوى التالي',()=>setup(level+1))}
+function pause(){if(mode==='playing'){setMode('paused');keys={};dialog('استراحة الصقّار','يمكنك استئناف المغامرة في أي وقت.','استئناف اللعب',resume)}else if(mode==='paused')resume()}
+function resume(){if(mode==='paused'||mode==='help'){setMode('playing');$('overlay').classList.add('hidden');stats()}}
+function help(){pausedFrom=mode;setMode('help');keys={};dialog('طريقة اللعب','الكمبيوتر: اضغط في الميدان وحرّك الماوس أثناء الضغط، أو استخدم الأسهم / WASD.\nالهاتف: المس الميدان واسحب لتوجيه الصقر.\nاضغط «انقضاض» أو Space لزيادة السرعة مع استهلاك الطاقة.\nلاحق الحباري قبل انتهاء الوقت لتجتاز المستوى.','فهمت',()=>{if(pausedFrom==='playing'||pausedFrom==='paused'){setMode('paused');resume()}else menu()})}
+function hit(b){birds=birds.filter(x=>x!==b);caught++;combo=comboTime>0?combo+1:1;comboTime=4;const value=10+(boost>0?5:0)+Math.min(3,combo-1)*5;score+=value;energy=Math.min(100,energy+12);record();tone('hit');notify('+'+value+' نقطة'+(combo>1?' • سلسلة ×'+combo:''));for(let i=0;i<18;i++)particles.push({x:b.x,y:b.y,vx:rand(-120,120),vy:rand(-100,90),life:rand(.35,.7),size:rand(1,4)});stats();if(caught>=levels[level].goal)advance();else spawnBird()}
+function update(dt){
+ if(mode!=='playing')return;time=Math.max(0,time-dt);if(time===0){stats();finish(false);return}
+ boost=Math.max(0,boost-dt);comboTime=Math.max(0,comboTime-dt);energy=Math.min(100,energy+dt*12);if(noticeTime>0){noticeTime-=dt;if(noticeTime<=0)$('notice').textContent=''}
+ for(const b of birds){b.age+=dt;b.phase+=dt*(b.panic>0?9:5);b.panic=Math.max(0,b.panic-dt);let near=falcon&&dist(b,falcon)<size()*1.5;if(near&&b.panic===0&&Math.random()<dt*(level+1)*1.4){b.panic=.8;b.base=clamp(b.base+rand(-45,45),skyTop(),skyBottom());if(level>0&&Math.random()<.35)b.dir*=-1}
+ b.x+=b.dir*b.speed*(b.panic>0?1.6:1)*dt;b.y+=(clamp(b.base+Math.sin(b.phase*.65)*b.wiggle,skyTop(),skyBottom())-b.y)*Math.min(1,dt*4)}
+ birds=birds.filter(b=>b.x>-size()*2&&b.x<W+size()*2);while(birds.length<levels[level].count)spawnBird();
+ const dx=(keys.arrowright||keys.d?1:0)-(keys.arrowleft||keys.a?1:0),dy=(keys.arrowdown||keys.s?1:0)-(keys.arrowup||keys.w?1:0);
+ if(dx||dy){if(!falcon)launch(home());aim={x:clamp(falcon.x+dx*150,0,W),y:clamp(falcon.y+dy*150,0,H)}}
+ if(falcon&&aim){let vx=aim.x-falcon.x,vy=aim.y-falcon.y,d=Math.hypot(vx,vy);const speed=(boost>0?680:330)*Math.max(.72,Math.min(1.35,W/760));if(d>1){let step=Math.min(d,speed*dt);falcon.x+=vx/d*step;falcon.y+=vy/d*step;falcon.angle=Math.atan2(vy,vx);if(Math.abs(vx)>3)direction=vx>0?1:-1}falcon.phase+=dt*(boost>0?20:12);for(const b of [...birds]){if(dist(falcon,b)<size()*.36){hit(b);break}}}
+ for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=dt*50;p.life-=dt}particles=particles.filter(p=>p.life>0)
+ stats()
+}
+function cover(img){if(!img.complete||!img.naturalWidth){ctx.fillStyle='#d7ad75';ctx.fillRect(0,0,W,H);return}const s=Math.max(W/img.naturalWidth,H/img.naturalHeight),iw=img.naturalWidth*s,ih=img.naturalHeight*s;ctx.drawImage(img,(W-iw)/2,(H-ih)/2,iw,ih)}
+function bird(img,x,y,width,dir,phase,tilt=0,glow=false){if(!img.complete||!img.naturalWidth)return;let h=width*img.naturalHeight/img.naturalWidth;ctx.save();ctx.translate(x,y);ctx.rotate(tilt);ctx.scale(dir,1);ctx.shadowColor=glow?'#ffd88a':'#291c1890';ctx.shadowBlur=glow?13:6;ctx.shadowOffsetY=3;ctx.scale(1,1+Math.sin(phase)*.14);ctx.drawImage(img,-width/2,-h/2,width,h);ctx.restore()}
+function draw(dt,t){cover(assets.desert);const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#21170d30');g.addColorStop(.4,'#ffce8b10');g.addColorStop(1,'#2b1b13a0');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ for(const d of dust){d.x+=d.speed*dt;if(d.x>W)d.x=0;ctx.fillStyle='#ffe7b03b';ctx.beginPath();ctx.ellipse(d.x,d.y,d.s*2,d.s*.42,0,0,Math.PI*2);ctx.fill()}
+ for(const b of birds){const s=size()*.95;bird(assets.houbara,b.x,b.y,s,-b.dir,b.phase,Math.sin(b.phase)*.07);if(b.panic>0){ctx.save();ctx.strokeStyle='#fff3ca88';ctx.beginPath();ctx.arc(b.x,b.y,s*.6,-.5,1.5);ctx.stroke();ctx.restore()}}
+ if(aim&&mode==='playing'){ctx.strokeStyle='#ffedc2b5';ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(aim.x,aim.y,10,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.moveTo(aim.x-15,aim.y);ctx.lineTo(aim.x-5,aim.y);ctx.moveTo(aim.x+5,aim.y);ctx.lineTo(aim.x+15,aim.y);ctx.stroke()}
+ if(falcon){if(boost>0){ctx.strokeStyle='#ffe2a3c0';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(falcon.x- Math.cos(falcon.angle)*50,falcon.y-Math.sin(falcon.angle)*50);ctx.lineTo(falcon.x-Math.cos(falcon.angle)*size(),falcon.y-Math.sin(falcon.angle)*size());ctx.stroke()}bird(assets.falcon,falcon.x,falcon.y,size()*1.13,direction,falcon.phase,Math.sin(falcon.angle)*.27*direction,boost>0)}
+ else{let h=home();ctx.strokeStyle='#ffeac5d0';ctx.lineWidth=2;ctx.beginPath();ctx.arc(h.x,h.y,size()*.57,0,Math.PI*2);ctx.stroke();bird(assets.falcon,h.x,h.y,size(),-1,t*2,.02,true)}
+ for(const p of particles){ctx.globalAlpha=Math.min(1,p.life*2);ctx.fillStyle='#ffdf86';ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1
+}
+function loop(ts){let dt=Math.min(.04,(ts-last)/1000||0);last=ts;update(dt);draw(dt,ts/1000);requestAnimationFrame(loop)}
+function point(e){const r=c.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+let pointer=null;c.addEventListener('pointerdown',e=>{if(mode!=='playing')return;initAudio();pointer=e.pointerId;c.setPointerCapture(e.pointerId);launch(point(e));c.focus({preventScroll:true})});c.addEventListener('pointermove',e=>{if(mode==='playing'&&pointer===e.pointerId)launch(point(e))});function release(e){if(pointer===e.pointerId){pointer=null;if(mode==='playing'&&e.type==='pointerup')launch(point(e))}}c.addEventListener('pointerup',release);c.addEventListener('pointercancel',release);
+window.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='escape'){pause();return}if(mode!=='playing')return;if(['arrowleft','arrowright','arrowup','arrowdown','w','a','s','d',' '].includes(k)){e.preventDefault();if(k===' '){if(!e.repeat)dive()}else keys[k]=true}});window.addEventListener('keyup',e=>delete keys[e.key.toLowerCase()]);window.addEventListener('blur',()=>{keys={};pointer=null;if(mode==='playing')pause()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='playing')pause()});
+$('start').onclick=start;$('introHelp').onclick=help;$('help').onclick=help;$('pause').onclick=pause;$('boost').onclick=dive;$('dialogAction').onclick=()=>{if(action)action()};$('dialogBack').onclick=menu;$('sound').onclick=()=>{sound=!sound;$('sound').textContent=sound?'🔊':'🔇';$('sound').setAttribute('aria-label',sound?'كتم الصوت':'تشغيل الصوت');if(sound)initAudio();windVolume()};
+stats();requestAnimationFrame(loop);
+})();
